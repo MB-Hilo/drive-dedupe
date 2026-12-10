@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backup storage map</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface-1: #ffffff;
+  --text-primary: #191919; --text-secondary: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+  --neutral: #d4d4d4; --dim: #f1f1f1;
+  --dup: #6a4ce2; --backed: #257de0; --nobackup: #f47230;
+  --hover-wash: rgba(11,11,11,0.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface-1: #191919;
+    --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+    --neutral: #3d3d3d; --dim: #222222;
+    --dup: #9887ef; --backed: #338ced; --nobackup: #e76624;
+    --hover-wash: rgba(255,255,255,0.06);
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface-1: #191919;
+  --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+  --neutral: #3d3d3d; --dim: #222222;
+  --dup: #9887ef; --backed: #338ced; --nobackup: #e76624;
+  --hover-wash: rgba(255,255,255,0.06);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.viz-root { background: var(--page); color: var(--text-primary); height: 100vh; display: flex; flex-direction: column; padding: 14px 16px; gap: 10px; }
+h1 { font-size: 17px; margin: 0; font-weight: 600; }
+.sub { color: var(--text-secondary); font-size: 12px; }
+.top { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+.controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface-1); }
+.seg button { border: 0; background: transparent; color: var(--text-secondary); padding: 6px 12px; font: inherit; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); font-weight: 600; }
+.seg button:not([aria-pressed="true"]):hover { background: var(--hover-wash); color: var(--text-primary); }
+input[type=search], select { font: inherit; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+input[type=search] { width: 260px; }
+label.chk { display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary); cursor: pointer; }
+button.ghost { font: inherit; color: var(--text-secondary); background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+button.ghost:hover { color: var(--text-primary); background: var(--hover-wash); }
+.drives { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.drive { text-align: left; font: inherit; color: inherit; background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
+.drive:hover { background: color-mix(in srgb, var(--surface-1), var(--text-primary) 4%); }
+.drive[aria-pressed="true"] { outline: 2px solid var(--text-primary); outline-offset: -1px; }
+.drive .name { font-weight: 600; }
+.drive .meta { color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; gap: 2px; background: transparent; }
+.bar span { display: block; height: 100%; }
+.drive .fig { font-size: 12px; }
+.drive .fig b { font-weight: 600; }
+.main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 12px; }
+.mapcol { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.crumbs { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; min-height: 22px; }
+.crumbs button { font: inherit; background: none; border: 0; color: var(--text-secondary); cursor: pointer; padding: 2px 4px; border-radius: 4px; }
+.crumbs button:hover { color: var(--text-primary); background: var(--hover-wash); }
+.crumbs button:last-child { color: var(--text-primary); font-weight: 600; }
+.crumbs .sep { color: var(--axis); }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; color: var(--text-secondary); font-size: 12px; align-items: center; }
+.legend .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; }
+.legend .hint { margin-left: auto; }
+.mapwrap { flex: 1; min-height: 0; position: relative; background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
+.tip { position: fixed; pointer-events: none; z-index: 10; max-width: 420px; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.18); font-size: 12px; display: none; }
+.tip .t { font-weight: 600; word-break: break-all; }
+.tip .p { color: var(--text-secondary); word-break: break-all; }
+.side { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+.card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-secondary); margin: 0 0 8px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+#details { max-height: 46%; overflow: auto; }
+#details .name { font-weight: 600; font-size: 14px; word-break: break-all; }
+#details .path { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: var(--text-secondary); word-break: break-all; margin: 4px 0 8px; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-variant-numeric: tabular-nums; }
+.kv dt { color: var(--text-secondary); }
+.kv dd { margin: 0; text-align: right; }
+.status { display: inline-flex; gap: 6px; align-items: center; font-weight: 600; margin: 6px 0; }
+.status .sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.copies { margin: 8px 0 0; padding: 0; list-style: none; }
+.copies li button { all: unset; cursor: pointer; display: block; font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; padding: 3px 6px; border-radius: 4px; word-break: break-all; }
+.copies li button:hover { background: var(--hover-wash); }
+.copies h3 { font-size: 12px; margin: 10px 0 2px; font-weight: 600; }
+.empty { color: var(--text-secondary); }
+#contents { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.tablewrap { overflow: auto; flex: 1; min-height: 0; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-weight: 600; color: var(--text-secondary); font-size: 11.5px; position: sticky; top: 0; background: var(--surface-1); padding: 4px 6px; border-bottom: 1px solid var(--grid); }
+th.num, td.num { text-align: right; white-space: nowrap; }
+td { padding: 4px 6px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+td.nm { word-break: break-all; }
+tr.row { cursor: pointer; }
+tr.row:hover { background: var(--hover-wash); }
+td .mini { display: flex; height: 6px; border-radius: 3px; overflow: hidden; margin-top: 4px; gap: 1px; }
+.pin { font-size: 11px; color: var(--text-secondary); }
+</style>
+</head>
+<body>
+<div class="viz-root">
+  <div class="top">
+    <h1>Backup storage map</h1>
+    <span class="sub" id="subtitle"></span>
+  </div>
+  <div class="controls">
+    <div class="seg" role="group" aria-label="View">
+      <button id="m-dup" aria-pressed="true">Same-drive duplicates</button>
+      <button id="m-backup" aria-pressed="false">Backup coverage</button>
+    </div>
+    <input type="search" id="search" placeholder="Filter by path, e.g. Norway or .mp4" aria-label="Filter by path">
+    <select id="minsize" aria-label="Minimum file size">
+      <option value="0">All files (≥ 10 MB)</option>
+      <option value="104857600">≥ 100 MB</option>
+      <option value="1073741824">≥ 1 GB</option>
+      <option value="4294967296">≥ 4 GB</option>
+    </select>
+    <label class="chk"><input type="checkbox" id="only"> <span id="only-label">Dim files without a same-drive copy</span></label>
+    <button class="ghost" id="theme" title="Toggle light/dark">◐ Theme</button>
+  </div>
+  <div class="drives" id="drives"></div>
+  <div class="main">
+    <div class="mapcol">
+      <div class="crumbs" id="crumbs"></div>
+      <div class="legend" id="legend"></div>
+      <div class="mapwrap" id="mapwrap"><canvas id="map" aria-label="Treemap of the selected folder; the table on the right lists the same contents"></canvas></div>
+    </div>
+    <div class="side">
+      <div class="card" id="details"></div>
+      <div class="card" id="contents">
+        <h2><span id="contents-title">Contents</span><span class="pin" id="contents-count"></span></h2>
+        <div class="tablewrap"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
+      </div>
+    </div>
+  </div>
+  <div class="tip" id="tip"></div>
+</div>
+<script>/*D3*/</script>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+"use strict";
+const DATA = JSON.parse(document.getElementById('data').textContent);
+const $ = id => document.getElementById(id);
+const fmt = b => { const u = ['B','KB','MB','GB','TB']; let i = 0; b = +b; while (b >= 1024 && i < 4) { b /= 1024; i++; } return (i >= 3 ? b.toFixed(b >= 100 ? 0 : 1) : b.toFixed(0)) + ' ' + u[i]; };
+const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '0%';
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+// ---------- model
+const drives = {}; const byGid = new Map();
+for (const d of DATA.drives) {
+  const root = d3.hierarchy(d.tree, n => Array.isArray(n[1]) ? n[1] : null);
+  root.each(n => {
+    n.drive = d.id;
+    n.name = n.data[0];
+    if (!n.children) {
+      n.size = n.data[1]; n.gid = n.data[2];
+      n.quar = n.data.length > 3;  // file sits in <drive>:\_dupes_quarantine
+      n.qinfo = n.quar && n.data[3] >= 0 ? DATA.quarantine[n.data[3]] : null;  // [original path, kept copy, moved at]
+      if (n.gid >= 0) { if (!byGid.has(n.gid)) byGid.set(n.gid, []); byGid.get(n.gid).push(n); }
+    }
+  });
+  root.each(n => { n.path = n.parent ? (n.parent.path.endsWith('\\') ? n.parent.path : n.parent.path + '\\') + n.name : n.name + '\\'; n.pathL = n.path.toLowerCase(); });
+  drives[d.id] = { info: d, root };
+}
+const pathIndex = new Map();
+for (const d of Object.values(drives)) d.root.each(n => pathIndex.set(n.pathL, n));
+for (const d of Object.values(drives)) for (const l of d.root.leaves()) {
+  if (l.children || l.size === undefined) continue;
+  if (l.quar) { l.twins = []; l.elsewhere = []; l.dup = false; l.backed = false; l.keptNode = l.qinfo ? pathIndex.get(l.qinfo[1].toLowerCase()) : null; continue; }
+  const g = l.gid >= 0 ? byGid.get(l.gid) : [];
+  l.twins = g.filter(o => o !== l && o.drive === l.drive);
+  l.elsewhere = g.filter(o => o.drive !== l.drive);
+  l.dup = l.twins.length > 0;
+  l.backed = l.elsewhere.length > 0;
+}
+
+const state = { mode: 'dup', drive: DATA.drives[0].id, view: null, search: '', minSize: 0, only: false, pinned: null, hover: null, rowHover: null };
+state.view = drives[state.drive].root;
+
+function aggregate(root) {
+  root.eachAfter(n => {
+    if (n.size !== undefined && !n.children) {
+      const inc = n.size >= state.minSize;
+      n.qB = inc && n.quar ? n.size : 0;
+      if (n.quar) { n.tot = n.cnt = n.dupB = n.recB = n.nbB = n.bB = 0; return; }
+      n.tot = inc ? n.size : 0; n.cnt = inc ? 1 : 0;
+      n.dupB = inc && n.dup ? n.size : 0;
+      n.recB = inc && n.dup ? n.size * n.twins.length / (n.twins.length + 1) : 0;
+      n.nbB = inc && !n.backed ? n.size : 0;
+      n.bB = inc && n.backed ? n.size : 0;
+    } else {
+      n.tot = n.cnt = n.dupB = n.recB = n.nbB = n.bB = n.qB = 0;
+      for (const c of n.children || []) { n.tot += c.tot; n.cnt += c.cnt; n.dupB += c.dupB; n.recB += c.recB; n.nbB += c.nbB; n.bB += c.bB; n.qB += c.qB; }
+    }
+  });
+}
+function aggregateAll() { for (const d of Object.values(drives)) aggregate(d.root); }
+
+// ---------- colors
+let C = {};
+function readColors() {
+  const cs = getComputedStyle(document.querySelector('.viz-root'));
+  for (const k of ['surface-1','text-primary','text-secondary','border','neutral','dim','dup','backed','nobackup','axis','grid'])
+    C[k] = cs.getPropertyValue('--' + k).trim();
+  const pc = document.createElement('canvas'); pc.width = pc.height = 8; const g = pc.getContext('2d');
+  g.fillStyle = C.neutral; g.fillRect(0, 0, 8, 8); g.strokeStyle = C['text-secondary']; g.lineWidth = 1.5;
+  g.beginPath(); g.moveTo(-2, 10); g.lineTo(10, -2); g.moveTo(-2, 2); g.lineTo(2, -2); g.moveTo(6, 10); g.lineTo(10, 6); g.stroke();
+  C.quar = ctx.createPattern(pc, 'repeat');
+}
+const QUAR_CSS = 'repeating-linear-gradient(135deg, var(--text-secondary) 0 1.5px, var(--neutral) 1.5px 5px)';
+const anyQuar = DATA.drives.some(d => d.quarantineBytes);
+const isFile = n => n.size !== undefined && !n.children;
+const flagged = l => state.mode === 'dup' ? l.dup : !l.backed;
+function matches(l) { return !state.search || l.pathL.includes(state.search); }
+function colorOf(l) {
+  if (!matches(l) || (state.only && !flagged(l))) return C.dim;
+  if (l.quar) return C.quar;
+  if (state.mode === 'dup') return l.dup ? C.dup : C.neutral;
+  return l.backed ? C.backed : C.nobackup;
+}
+
+// ---------- layout + draw
+const canvas = $('map'), ctx = canvas.getContext('2d');
+let W = 0, H = 0, dpr = 1, leavesInView = [], foldersInView = [];
+function layout() {
+  const v = state.view;
+  // sum() receives node.data: [name, size, gid] for files, [name, children] for folders
+  v.sum(d => !Array.isArray(d[1]) && d[1] >= state.minSize ? d[1] : 0).sort((a, b) => b.value - a.value);
+  const vVal = v.value || 1, area = W * H;
+  const est = n => n.value / vVal * area;
+  // d3.treemap() assumes the node it lays out has depth 0, so make depths relative while laying out a sub-folder
+  const base = v.depth; if (base) v.each(n => { n.depth -= base; });
+  d3.treemap().size([W, H]).tile(d3.treemapSquarify)
+    // paddingOuter() also sets top padding, so it must come BEFORE paddingTop()
+    .paddingOuter(n => { const r = n.depth - v.depth; return r >= 1 && r <= 2 ? 1 : 0; })
+    .paddingTop(n => { const r = n.depth - v.depth; n._hdr = !!n.children && r >= 1 && r <= 2 && est(n) > (r === 1 ? 2500 : 9000) && n.value > 0; return n._hdr ? 16 : (r >= 1 && r <= 2 ? 1 : 0); })
+    .paddingInner(n => { const r = n.depth - v.depth; return r === 0 ? 3 : r === 1 ? 2 : r === 2 ? 1 : 0; })(v);
+  if (base) v.each(n => { n.depth += base; });
+  leavesInView = []; foldersInView = [];
+  v.each(n => { if (n === v) return; if (isFile(n)) { if (n.value > 0) leavesInView.push(n); } else if (n.depth - v.depth <= 2 && n.value > 0) foldersInView.push(n); });
+}
+function resize() {
+  const r = $('mapwrap').getBoundingClientRect();
+  dpr = window.devicePixelRatio || 1; W = Math.floor(r.width); H = Math.floor(r.height);
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  layout(); draw();
+}
+function draw() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = C['surface-1']; ctx.fillRect(0, 0, W, H);
+  for (const l of leavesInView) {
+    const w = l.x1 - l.x0, h = l.y1 - l.y0; if (w <= 0 || h <= 0) continue;
+    const g = w > 4 && h > 4 ? 0.5 : 0;
+    ctx.fillStyle = colorOf(l);
+    if (w > 6 && h > 6 && ctx.roundRect) { ctx.beginPath(); ctx.roundRect(l.x0 + g, l.y0 + g, w - 2 * g, h - 2 * g, 2); ctx.fill(); }
+    else ctx.fillRect(l.x0 + g, l.y0 + g, w - 2 * g, h - 2 * g);
+  }
+  // file labels on big tiles
+  ctx.font = '11px system-ui, -apple-system, "Segoe UI", sans-serif'; ctx.textBaseline = 'top';
+  for (const l of leavesInView) {
+    const w = l.x1 - l.x0, h = l.y1 - l.y0; if (w < 90 || h < 30) continue;
+    const col = colorOf(l);
+    ctx.fillStyle = (col === C.neutral || col === C.dim || l.quar) ? C['text-primary'] : '#ffffff';
+    clipText(l.name, l.x0 + 5, l.y0 + 4, w - 10); clipText(fmt(l.size), l.x0 + 5, l.y0 + 17, w - 10);
+  }
+  // folder outlines + headers
+  for (const f of foldersInView) {
+    const r = f.depth - state.view.depth, w = f.x1 - f.x0;
+    if (r === 1) { ctx.strokeStyle = C.axis; ctx.lineWidth = 1; ctx.strokeRect(f.x0 + 0.5, f.y0 + 0.5, w - 1, f.y1 - f.y0 - 1); }
+    if (!f._hdr || w < 30) continue;
+    ctx.font = (r === 1 ? '600 ' : '') + '11px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillStyle = r === 1 ? C['text-primary'] : C['text-secondary'];
+    const stat = state.mode === 'dup' ? (f.dupB ? ` · ${fmt(f.dupB)} dup` : '') : (f.nbB ? ` · ${fmt(f.nbB)} no backup` : '');
+    clipText(`${f.name}  ${fmt(f.value)}${stat}`, f.x0 + 4, f.y0 + 3, w - 8);
+  }
+  // highlights
+  const focus = state.rowHover || state.hover || state.pinned;
+  if (focus) {
+    const outline = (n, wdt) => { if (n.x0 === undefined || !isIn(n)) return; ctx.strokeStyle = C['text-primary']; ctx.lineWidth = wdt; ctx.strokeRect(n.x0 + wdt / 2, n.y0 + wdt / 2, n.x1 - n.x0 - wdt, n.y1 - n.y0 - wdt); };
+    outline(focus, 2);
+    if (isFile(focus)) for (const t of focus.twins) outline(t, 2);
+    if (focus.keptNode) outline(focus.keptNode, 2);  // quarantined file: show where its kept copy is, if on screen
+  }
+}
+function isIn(n) { return n.ancestors().includes(state.view) && n !== state.view; }
+function clipText(s, x, y, maxW) {
+  if (maxW < 12) return;
+  if (ctx.measureText(s).width <= maxW) { ctx.fillText(s, x, y); return; }
+  let lo = 0, hi = s.length;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (ctx.measureText(s.slice(0, m) + '…').width <= maxW) lo = m; else hi = m - 1; }
+  if (lo > 0) ctx.fillText(s.slice(0, lo) + '…', x, y);
+}
+
+// ---------- hit testing
+function hit(x, y) {
+  for (const f of foldersInView) if (f._hdr && x >= f.x0 && x <= f.x1 && y >= f.y0 && y <= f.y0 + 16) return { node: f, header: true };
+  for (const l of leavesInView) if (x >= l.x0 && x < l.x1 && y >= l.y0 && y < l.y1) return { node: l, header: false };
+  return null;
+}
+function childOfView(n) { let a = n; while (a.parent && a.parent !== state.view) a = a.parent; return a.parent === state.view ? a : null; }
+
+const tip = $('tip');
+canvas.addEventListener('mousemove', e => {
+  const r = canvas.getBoundingClientRect(); const h = hit(e.clientX - r.left, e.clientY - r.top);
+  const n = h ? h.node : null;
+  if (n !== state.hover) { state.hover = n; draw(); if (!state.pinned) renderDetails(n || state.view); }
+  if (!n) { tip.style.display = 'none'; return; }
+  tip.innerHTML = tipHtml(n, h.header);
+  tip.style.display = 'block';
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  tip.style.left = Math.min(e.clientX + 14, innerWidth - tw - 8) + 'px';
+  tip.style.top = Math.min(e.clientY + 14, innerHeight - th - 8) + 'px';
+});
+canvas.addEventListener('mouseleave', () => { state.hover = null; tip.style.display = 'none'; draw(); if (!state.pinned) renderDetails(state.view); });
+canvas.addEventListener('click', e => {
+  const r = canvas.getBoundingClientRect(); const h = hit(e.clientX - r.left, e.clientY - r.top);
+  if (!h) return;
+  const n = h.node;
+  if (h.header) return zoomTo(n);
+  if (e.shiftKey || n.parent === state.view) return pin(n);
+  const c = childOfView(n); if (c && c.children) zoomTo(c);
+});
+function statusLine(l) {
+  if (l.quar) return 'Quarantined: waiting to be deleted (an identical copy was kept)';
+  if (state.mode === 'dup') return l.dup ? `◆ ${l.twins.length} identical cop${l.twins.length > 1 ? 'ies' : 'y'} elsewhere on ${l.drive}:` : 'No identical copy on this drive';
+  return l.backed ? `✓ Backed up on ${[...new Set(l.elsewhere.map(o => o.drive + ':'))].join(', ')}` : '⚠ No backup: only copy is on ' + l.drive + ':';
+}
+function tipHtml(n, header) {
+  if (isFile(n) && n.quar) return `<div class="t">${esc(n.name)}</div><div>${fmt(n.size)} · quarantined, waiting to be deleted</div>`
+    + (n.qinfo ? `<div style="margin-top:4px"><b>Identical copy kept at:</b></div><div class="p">${esc(n.qinfo[1])}</div>`
+      + `<div style="margin-top:4px"><b>Moved from:</b></div><div class="p">${esc(n.qinfo[0])}</div>`
+      : '<div class="p">Not found in any move log</div>')
+    + `<div class="p" style="margin-top:4px">${n.parent === state.view ? 'Click to pin, then jump to the kept copy' : 'Click to zoom in · Shift+click to pin'}</div>`;
+  if (isFile(n)) return `<div class="t">${esc(n.name)}</div><div>${fmt(n.size)} · ${esc(statusLine(n))}</div><div class="p">${esc(n.parent.path)}</div><div class="p">${n.parent === state.view ? 'Click to pin details' : 'Click to zoom in · Shift+click to pin'}</div>`;
+  const s = state.mode === 'dup' ? `${fmt(n.dupB)} in same-drive duplicates (${pct(n.dupB, n.tot)})` : `${fmt(n.nbB)} with no backup (${pct(n.nbB, n.tot)})`;
+  const q = n.qB ? `<div>${fmt(n.qB)} in quarantine</div>` : '';
+  return `<div class="t">${esc(n.name)}</div><div>${fmt(n.tot)} · ${n.cnt.toLocaleString()} files</div><div>${s}</div>${q}<div class="p">Click to open this folder</div>`;
+}
+
+// ---------- navigation
+function zoomTo(n) { state.view = n; state.drive = n.drive; state.pinned = null; layout(); draw(); renderAll(); }
+function pin(n) { state.pinned = n; draw(); renderDetails(n); }
+function goTo(node) {  // jump to any node, possibly on another drive
+  if (node.drive !== state.drive) { state.drive = node.drive; }
+  state.view = isFile(node) ? node.parent : node; layout(); state.pinned = isFile(node) ? node : null; draw(); renderAll(); if (state.pinned) renderDetails(state.pinned);
+}
+window.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.key === 'Escape' || e.key === 'Backspace') {
+    e.preventDefault();
+    if (state.pinned) { state.pinned = null; draw(); renderDetails(state.view); }
+    else if (state.view.parent) zoomTo(state.view.parent);
+  }
+});
+
+// ---------- panels
+function renderDrives() {
+  $('drives').innerHTML = '';
+  for (const d of DATA.drives) {
+    const R = drives[d.id].root;
+    const [a, b, ca, cb, lab] = state.mode === 'dup'
+      ? [R.dupB, R.tot - R.dupB, C.dup, C.neutral, `<b>${fmt(R.recB)}</b> recoverable · ${fmt(R.dupB)} in duplicate sets`]
+      : [R.nbB, R.bB, C.nobackup, C.backed, `<b>${fmt(R.nbB)}</b> no backup (${pct(R.nbB, R.tot)}) · ${fmt(R.bB)} backed up`];
+    const el = document.createElement('button');
+    el.className = 'drive'; el.setAttribute('aria-pressed', d.id === state.drive);
+    el.innerHTML = `<div><span class="name">${d.id}: ${esc(d.label)}</span> <span class="meta">${fmt(R.tot)} in ${R.cnt.toLocaleString()} files · disk ${fmt(d.capacity)}, ${fmt(d.free)} free</span>${d.quarantineBytes ? `<div class="meta">Quarantine: ${fmt(d.quarantineBytes)} (${d.quarantineFiles.toLocaleString()} files, hatched), freed when ${d.id}:\\_dupes_quarantine is deleted</div>` : ''}</div>
+      <div class="bar">${a ? `<span style="flex:${a};background:${ca}"></span>` : ''}${b ? `<span style="flex:${b};background:${cb}"></span>` : ''}${R.qB ? `<span style="flex:${R.qB};background:${QUAR_CSS}"></span>` : ''}</div>
+      <div class="fig">${lab}</div>`;
+    el.onclick = () => { state.drive = d.id; zoomTo(drives[d.id].root); };
+    $('drives').appendChild(el);
+  }
+}
+function renderCrumbs() {
+  const c = $('crumbs'); c.innerHTML = '';
+  state.view.ancestors().reverse().forEach((a, i, arr) => {
+    const b = document.createElement('button'); b.textContent = a.parent ? a.name : a.name + '\\'; b.onclick = () => zoomTo(a); c.appendChild(b);
+    if (i < arr.length - 1) { const s = document.createElement('span'); s.className = 'sep'; s.textContent = '›'; c.appendChild(s); }
+  });
+  const v = state.view, s = document.createElement('span'); s.className = 'sub'; s.style.marginLeft = '10px';
+  s.textContent = state.mode === 'dup'
+    ? `${fmt(v.tot)} · ${fmt(v.dupB)} in same-drive duplicate sets (${pct(v.dupB, v.tot)}) · about ${fmt(v.recB)} recoverable`
+    : `${fmt(v.tot)} · ${fmt(v.nbB)} has no backup (${pct(v.nbB, v.tot)}) · ${fmt(v.bB)} backed up`;
+  if (v.qB) s.textContent += ` · ${fmt(v.qB)} in quarantine`;
+  c.appendChild(s);
+}
+function renderLegend() {
+  const sw = (c, t) => `<span><span class="sw" style="background:${c}"></span>${t}</span>`;
+  $('legend').innerHTML = (state.mode === 'dup'
+    ? sw(C.dup, '◆ Has an identical copy elsewhere on the same drive') + sw(C.neutral, 'No copy on the same drive')
+    : sw(C.nobackup, '⚠ No backup: only copy is on this drive') + sw(C.backed, '✓ Backed up: identical copy on another drive'))
+    + (anyQuar ? sw(QUAR_CSS, 'Quarantined: waiting to be deleted') : '')
+    + (state.search || state.only ? sw(C.dim, 'Filtered out') : '')
+    + `<span class="hint">Tile area = file size · click to zoom · Esc = up</span>`;
+  $('only-label').textContent = state.mode === 'dup' ? 'Dim files without a same-drive copy' : 'Dim files that are backed up';
+}
+function copyList(title, nodes) {
+  if (!nodes.length) return '';
+  return `<div class="copies"><h3>${title} (${nodes.length})</h3><ul class="copies">${nodes.map((o, i) => `<li><button data-copy="${i}" title="Show in map">${esc(o.path)}</button></li>`).join('')}</ul></div>`;
+}
+function renderDetails(n) {
+  const el = $('details');
+  if (!n) n = state.view;
+  const pinned = state.pinned === n;
+  let html = `<h2><span>${isFile(n) ? 'File' : 'Folder'}</span><span class="pin">${pinned ? 'Pinned · Esc to unpin' : 'Hover or click tiles'}</span></h2>
+    <div class="name">${esc(n.name || n.path)}</div><div class="path">${esc(isFile(n) ? n.path : n.path)}</div>`;
+  if (isFile(n) && n.quar) {
+    html += `<div class="status"><span class="sw" style="background:${QUAR_CSS}"></span>${esc(statusLine(n))}</div>
+      <dl class="kv"><dt>Size</dt><dd>${fmt(n.size)}</dd>${n.qinfo ? `<dt>Moved</dt><dd>${esc(n.qinfo[2])}</dd>` : ''}</dl>`;
+    if (n.qinfo) {
+      html += `<div class="copies"><h3>Original location</h3><div class="path">${esc(n.qinfo[0])}</div>
+        <h3>Identical copy kept at</h3><ul class="copies"><li>${n.keptNode ? `<button id="kept" title="Show in map">${esc(n.qinfo[1])}</button>` : `<span class="path">${esc(n.qinfo[1])} (not in the current listing)</span>`}</li></ul></div>`;
+    } else html += `<p class="empty">Not found in any move log.</p>`;
+    html += `<p><button class="ghost" id="copypath">Copy path</button></p>`;
+    el.innerHTML = html;
+    const k = $('kept'); if (k) k.onclick = () => goTo(n.keptNode);
+    const cp = $('copypath'); if (cp) cp.onclick = () => navigator.clipboard && navigator.clipboard.writeText(n.path).then(() => cp.textContent = 'Copied');
+  } else if (isFile(n)) {
+    const col = state.mode === 'dup' ? (n.dup ? C.dup : C.neutral) : (n.backed ? C.backed : C.nobackup);
+    html += `<div class="status"><span class="sw" style="background:${col}"></span>${esc(statusLine(n))}</div>
+      <dl class="kv"><dt>Size</dt><dd>${fmt(n.size)}</dd></dl>`;
+    const list = [...n.twins, ...n.elsewhere];
+    html += copyList(`Same drive (${n.drive}:)`, n.twins).replace(/data-copy="(\d+)"/g, (m, i) => `data-copy="${i}"`);
+    html += copyList('Other drives', n.elsewhere).replace(/data-copy="(\d+)"/g, (m, i) => `data-copy="${+i + n.twins.length}"`);
+    if (!list.length) html += `<p class="empty">No identical copy found on D:, E:, G: or H:.</p>`;
+    html += `<p><button class="ghost" id="copypath">Copy path</button></p>`;
+    el.innerHTML = html;
+    el.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => goTo(list[+b.dataset.copy]));
+    const cp = $('copypath'); if (cp) cp.onclick = () => navigator.clipboard && navigator.clipboard.writeText(n.path).then(() => cp.textContent = 'Copied');
+  } else {
+    html += `<dl class="kv">
+      <dt>Size (files ≥ ${fmt(Math.max(state.minSize, DATA.minSize))})</dt><dd>${fmt(n.tot)}</dd>
+      <dt>Files</dt><dd>${n.cnt.toLocaleString()}</dd>
+      <dt>In same-drive duplicate sets</dt><dd>${fmt(n.dupB)} (${pct(n.dupB, n.tot)})</dd>
+      <dt>Recoverable (extra copies)</dt><dd>≈ ${fmt(n.recB)}</dd>
+      <dt>No backup on another drive</dt><dd>${fmt(n.nbB)} (${pct(n.nbB, n.tot)})</dd>
+      <dt>Backed up on another drive</dt><dd>${fmt(n.bB)} (${pct(n.bB, n.tot)})</dd>
+      ${n.qB ? `<dt>In quarantine (not counted above)</dt><dd>${fmt(n.qB)}</dd>` : ''}</dl>`;
+    el.innerHTML = html;
+  }
+}
+function renderTable() {
+  const v = state.view, metric = state.mode === 'dup' ? 'dupB' : 'nbB';
+  $('contents-title').textContent = 'Contents of ' + (v.parent ? v.name : v.path);
+  $('thead').innerHTML = `<tr><th>Name</th><th class="num">Size</th><th class="num">${state.mode === 'dup' ? 'Same-drive dup' : 'No backup'}</th></tr>`;
+  const all = c => c.tot + (c.qB || 0);  // quarantine bytes are listed too, hatched
+  const kids = (v.children || []).filter(c => all(c) > 0 && (!state.search || (isFile(c) ? matches(c) : c.leaves().some(matches))))
+    .sort((a, b) => state.only ? (b[metric] - a[metric]) || (all(b) - all(a)) : all(b) - all(a));
+  $('contents-count').textContent = kids.length > 300 ? `top 300 of ${kids.length.toLocaleString()}` : `${kids.length.toLocaleString()} items`;
+  const [ca, cb] = state.mode === 'dup' ? [C.dup, C.neutral] : [C.nobackup, C.backed];
+  $('tbody').innerHTML = kids.slice(0, 300).map((c, i) => {
+    const a = c[metric], rest = state.mode === 'dup' ? c.tot - a : c.bB;
+    return `<tr class="row" data-i="${i}"><td class="nm">${isFile(c) ? '' : '📁 '}${esc(c.name)}<div class="mini">${a ? `<span style="flex:${a};background:${ca}"></span>` : ''}${rest ? `<span style="flex:${rest};background:${cb}"></span>` : ''}${c.qB ? `<span style="flex:${c.qB};background:${QUAR_CSS}"></span>` : ''}</div></td><td class="num">${fmt(all(c))}</td><td class="num">${a ? fmt(a) + '<br><span class="sub">' + pct(a, c.tot) + '</span>' : '<span class="sub">–</span>'}</td></tr>`;
+  }).join('');
+  $('tbody').querySelectorAll('tr').forEach(tr => {
+    const c = kids[+tr.dataset.i];
+    tr.onclick = () => isFile(c) ? pin(c) : zoomTo(c);
+    tr.onmouseenter = () => { state.rowHover = c; draw(); };
+    tr.onmouseleave = () => { state.rowHover = null; draw(); };
+  });
+}
+function renderAll() {
+  renderDrives(); renderCrumbs(); renderLegend(); renderTable(); renderDetails(state.pinned || state.view);
+}
+
+// ---------- controls
+function setMode(m) {
+  state.mode = m; $('m-dup').setAttribute('aria-pressed', m === 'dup'); $('m-backup').setAttribute('aria-pressed', m === 'backup');
+  draw(); renderAll();
+}
+$('m-dup').onclick = () => setMode('dup');
+$('m-backup').onclick = () => setMode('backup');
+let st; $('search').oninput = e => { clearTimeout(st); st = setTimeout(() => { state.search = e.target.value.trim().toLowerCase(); draw(); renderAll(); }, 200); };
+$('minsize').onchange = e => { state.minSize = +e.target.value; aggregateAll(); layout(); draw(); renderAll(); };
+$('only').onchange = e => { state.only = e.target.checked; draw(); renderAll(); };
+$('theme').onclick = () => {
+  const root = document.documentElement;
+  const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  root.dataset.theme = dark ? 'light' : 'dark'; readColors(); draw(); renderAll();
+};
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { readColors(); draw(); renderAll(); });
+
+$('subtitle').textContent = `Files ≥ ${fmt(DATA.minSize)} on ${DATA.drives.map(d => d.id + ':').join(' ')} · scanned ${DATA.generated} · identical = same BLAKE2b hash`;
+// optional start state from the URL, e.g. storage_map.html#mode=backup&drive=E&theme=light
+const hp = new URLSearchParams(location.hash.slice(1));
+if (hp.get('theme') === 'light' || hp.get('theme') === 'dark') document.documentElement.dataset.theme = hp.get('theme');
+if (drives[hp.get('drive')]) { state.drive = hp.get('drive'); state.view = drives[state.drive].root; }
+if (hp.get('mode') === 'backup') { state.mode = 'backup'; $('m-dup').setAttribute('aria-pressed', false); $('m-backup').setAttribute('aria-pressed', true); }
+readColors(); aggregateAll();
+new ResizeObserver(resize).observe($('mapwrap'));
+renderAll();
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+# Everything the scripts write contains real file paths: never commit it.
+*.csv
+*.sqlite
+*.sqlite-journal
+*.log
+*.prev.*
+*.before_*
+storage_map.html
+REPORT.md
+TODO.md
+DEDUPE_PLAN_*.md
+project_dirs_*.txt
+Krokiet results/
+__pycache__/
+*.pyc
+.claude/settings.local.json
