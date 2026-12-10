@@ -79,7 +79,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointe
 .side { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
 .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-secondary); margin: 0 0 8px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
-#details { max-height: 46%; overflow: auto; }
+#details { max-height: 46%; overflow: auto; scrollbar-gutter: stable; }  /* reserve the scrollbar's space: no width jump while hovering */
 #details .name { font-weight: 600; font-size: 14px; word-break: break-all; }
 #details .path { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: var(--text-secondary); word-break: break-all; margin: 4px 0 8px; user-select: all; cursor: text; }
 #details .actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
@@ -97,7 +97,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointe
 .copies h3 { font-size: 12px; margin: 10px 0 2px; font-weight: 600; }
 .empty { color: var(--text-secondary); }
 #contents { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.tablewrap { overflow: auto; flex: 1; min-height: 0; }
+.tablewrap { overflow: auto; flex: 1; min-height: 0; scrollbar-gutter: stable; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th { text-align: left; font-weight: 600; color: var(--text-secondary); font-size: 11.5px; position: sticky; top: 0; background: var(--surface-1); padding: 4px 6px; border-bottom: 1px solid var(--grid); }
 th.num, td.num { text-align: right; white-space: nowrap; }
@@ -107,6 +107,19 @@ tr.row { cursor: pointer; }
 tr.row:hover { background: var(--hover-wash); }
 td .mini { display: flex; height: 6px; border-radius: 3px; overflow: hidden; margin-top: 4px; gap: 1px; }
 .pin { font-size: 11px; color: var(--text-secondary); }
+/* narrow / portrait windows and phones: stack drives, put the details under the map */
+@media (max-width: 1000px) {
+  .viz-root { padding: 10px; gap: 8px; }
+  .drives { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 6px; }
+  .drive { padding: 8px 10px; gap: 4px; }
+  .drive .meta, .drive .meta + .meta { display: none; }
+  .drive .fig { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }  /* same height in both views */
+  .main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .side { height: 30vh; }  /* fixed, so hovering never resizes the map */
+  #details { max-height: none; flex: 1; }
+  #details .hint-s, #contents { display: none; }
+  .legend .hint { display: none; }
+}
 </style>
 </head>
 <body>
