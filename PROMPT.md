@@ -19,7 +19,7 @@ Work only with files of at least `<10>` MB unless I say otherwise. The scripts a
 every report, CSV and cache next to themselves. Those outputs are git-ignored because they contain my private paths. Reuse the scripts instead of rewriting them:
 - `dupe_inventory.py`, `list_files.py`, `full_list.py`
 - `dedupe_plan.py`, `dedupe_execute.py`
-- `build_storage_map.py` with `storage_map.template.html`
+- `build_storage_map.py` with `storage_map.template.html`, and `serve_map.py` to open it
 - `backup_status.py`
 
 ## Ground rules (non-negotiable)
@@ -43,7 +43,7 @@ every report, CSV and cache next to themselves. Those outputs are git-ignored be
    - **C:** across drives, scattered
 
    Write `REPORT.md`, `duplicates.csv` and the folder-pair CSVs. Report how much data has no backup on any other drive.
-2. **Storage map.** Build the interactive treemap (`build_storage_map.py`): drive cards, two views (duplicates and backup coverage), search, a size filter, light/dark themes and drill-down. Quarantined files show hatched, and hovering one shows where its kept copy is.
+2. **Storage map.** Build the interactive treemap (`build_storage_map.py`): drive cards, two views (duplicates and backup coverage), search, a size filter, light/dark themes and drill-down. Quarantined files show hatched, and hovering one shows where its kept copy is. Open it with `py serve_map.py` so that **Show in Explorer** works. In the map, click selects and locks a tile, and double-click zooms.
 3. **Plan per drive.** Choose the copy to keep in each set:
    - The kept copy should be in an organized folder, not a dump folder (`DCIM…`, `sort`, `new folder`, `copy`, `(1)` names).
    - Never move anything out of: editing-project folders (any folder holding `.prproj`/`.aep`/`.drp` files, and everything below it), Lightroom catalogs, app/game/library folders (`.venv`, `site-packages`, `node_modules`, `.git`, Steam, iTunes, Photos libraries), or saved-web-page `_files` folders.

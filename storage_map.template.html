@@ -81,7 +81,11 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointe
 .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-secondary); margin: 0 0 8px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
 #details { max-height: 46%; overflow: auto; }
 #details .name { font-weight: 600; font-size: 14px; word-break: break-all; }
-#details .path { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: var(--text-secondary); word-break: break-all; margin: 4px 0 8px; }
+#details .path { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: var(--text-secondary); word-break: break-all; margin: 4px 0 8px; user-select: all; cursor: text; }
+#details .actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+#details .actions button { border: 1px solid var(--border); }
+#details .hint-s { font-size: 11.5px; color: var(--text-secondary); margin: 0 0 8px; }
+#details .hint-s code { font-family: ui-monospace, Consolas, monospace; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-variant-numeric: tabular-nums; }
 .kv dt { color: var(--text-secondary); }
 .kv dd { margin: 0; text-align: right; }
@@ -282,13 +286,15 @@ function draw() {
     clipText(`${f.name}  ${fmt(f.value)}${stat}`, f.x0 + 4, f.y0 + 3, w - 8);
   }
   // highlights
-  const focus = state.rowHover || state.hover || state.pinned;
-  if (focus) {
-    const outline = (n, wdt) => { if (n.x0 === undefined || !isIn(n)) return; ctx.strokeStyle = C['text-primary']; ctx.lineWidth = wdt; ctx.strokeRect(n.x0 + wdt / 2, n.y0 + wdt / 2, n.x1 - n.x0 - wdt, n.y1 - n.y0 - wdt); };
-    outline(focus, 2);
-    if (isFile(focus)) for (const t of focus.twins) outline(t, 2);
-    if (focus.keptNode) outline(focus.keptNode, 2);  // quarantined file: show where its kept copy is, if on screen
-  }
+  const outline = (n, wdt) => { if (n.x0 === undefined || !isIn(n)) return; ctx.strokeStyle = C['text-primary']; ctx.lineWidth = wdt; ctx.strokeRect(n.x0 + wdt / 2, n.y0 + wdt / 2, n.x1 - n.x0 - wdt, n.y1 - n.y0 - wdt); };
+  const mark = (f, wdt) => {
+    outline(f, wdt);
+    if (isFile(f)) for (const t of f.twins) outline(t, wdt);
+    if (f.keptNode) outline(f.keptNode, wdt);  // quarantined file: show where its kept copy is, if on screen
+  };
+  if (state.pinned) mark(state.pinned, 3);  // the locked selection stays outlined while hovering elsewhere
+  const hv = state.rowHover || state.hover;
+  if (hv && hv !== state.pinned) mark(hv, 2);
 }
 function isIn(n) { return n.ancestors().includes(state.view) && n !== state.view; }
 function clipText(s, x, y, maxW) {
@@ -320,13 +326,21 @@ canvas.addEventListener('mousemove', e => {
   tip.style.top = Math.min(e.clientY + 14, innerHeight - th - 8) + 'px';
 });
 canvas.addEventListener('mouseleave', () => { state.hover = null; tip.style.display = 'none'; draw(); if (!state.pinned) renderDetails(state.view); });
+const hitAt = e => { const r = canvas.getBoundingClientRect(); return hit(e.clientX - r.left, e.clientY - r.top); };
+// click = select and lock (click again to unlock); double-click = zoom in, keeping a clicked file selected
 canvas.addEventListener('click', e => {
-  const r = canvas.getBoundingClientRect(); const h = hit(e.clientX - r.left, e.clientY - r.top);
+  const h = hitAt(e);
+  if (!h) return;
+  if (state.pinned === h.node) unpin(); else pin(h.node);
+});
+canvas.addEventListener('dblclick', e => {
+  const h = hitAt(e);
   if (!h) return;
   const n = h.node;
   if (h.header) return zoomTo(n);
-  if (e.shiftKey || n.parent === state.view) return pin(n);
-  const c = childOfView(n); if (c && c.children) zoomTo(c);
+  const c = childOfView(n);
+  if (c && c.children) zoomTo(c);
+  if (isFile(n)) pin(n);
 });
 function statusLine(l) {
   if (l.quar) return 'Quarantined: waiting to be deleted (an identical copy was kept)';
@@ -338,16 +352,18 @@ function tipHtml(n, header) {
     + (n.qinfo ? `<div style="margin-top:4px"><b>Identical copy kept at:</b></div><div class="p">${esc(n.qinfo[1])}</div>`
       + `<div style="margin-top:4px"><b>Moved from:</b></div><div class="p">${esc(n.qinfo[0])}</div>`
       : '<div class="p">Not found in any move log</div>')
-    + `<div class="p" style="margin-top:4px">${n.parent === state.view ? 'Click to pin, then jump to the kept copy' : 'Click to zoom in · Shift+click to pin'}</div>`;
-  if (isFile(n)) return `<div class="t">${esc(n.name)}</div><div>${fmt(n.size)} · ${esc(statusLine(n))}</div><div class="p">${esc(n.parent.path)}</div><div class="p">${n.parent === state.view ? 'Click to pin details' : 'Click to zoom in · Shift+click to pin'}</div>`;
+    + `<div class="p" style="margin-top:4px">${TIP_FILE}</div>`;
+  if (isFile(n)) return `<div class="t">${esc(n.name)}</div><div>${fmt(n.size)} · ${esc(statusLine(n))}</div><div class="p">${esc(n.parent.path)}</div><div class="p">${n === state.pinned ? 'Selected · click to unlock' : TIP_FILE}</div>`;
   const s = state.mode === 'dup' ? `${fmt(n.dupB)} in same-drive duplicates (${pct(n.dupB, n.tot)})` : `${fmt(n.nbB)} with no backup (${pct(n.nbB, n.tot)})`;
   const q = n.qB ? `<div>${fmt(n.qB)} in quarantine</div>` : '';
-  return `<div class="t">${esc(n.name)}</div><div>${fmt(n.tot)} · ${n.cnt.toLocaleString()} files</div><div>${s}</div>${q}<div class="p">Click to open this folder</div>`;
+  return `<div class="t">${esc(n.name)}</div><div>${fmt(n.tot)} · ${n.cnt.toLocaleString()} files</div><div>${s}</div>${q}<div class="p">${header ? 'Click to select · double-click to open' : 'Double-click to open this folder'}</div>`;
 }
+const TIP_FILE = 'Click to select (copy path, show in Explorer) · double-click to zoom in';
 
 // ---------- navigation
 function zoomTo(n) { state.view = n; state.drive = n.drive; state.pinned = null; layout(); draw(); renderAll(); }
 function pin(n) { state.pinned = n; draw(); renderDetails(n); }
+function unpin() { state.pinned = null; draw(); renderDetails(state.hover || state.view); }
 function goTo(node) {  // jump to any node, possibly on another drive
   if (node.drive !== state.drive) { state.drive = node.drive; }
   state.view = isFile(node) ? node.parent : node; layout(); state.pinned = isFile(node) ? node : null; draw(); renderAll(); if (state.pinned) renderDetails(state.pinned);
@@ -356,8 +372,12 @@ window.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   if (e.key === 'Escape' || e.key === 'Backspace') {
     e.preventDefault();
-    if (state.pinned) { state.pinned = null; draw(); renderDetails(state.view); }
+    if (state.pinned) unpin();
     else if (state.view.parent) zoomTo(state.view.parent);
+  } else if ((e.ctrlKey || e.metaKey) && e.key === 'c' && state.pinned && !String(getSelection())) {
+    e.preventDefault(); copyText(state.pinned.path, null);  // Ctrl+C with nothing highlighted copies the selection's path
+  } else if (e.key === 'Enter' && state.pinned && state.pinned.children) {
+    zoomTo(state.pinned);
   }
 });
 
@@ -398,19 +418,56 @@ function renderLegend() {
     : sw(C.nobackup, '⚠ No backup: only copy is on this drive') + sw(C.backed, '✓ Backed up: identical copy on another drive'))
     + (anyQuar ? sw(QUAR_CSS, 'Quarantined: waiting to be deleted') : '')
     + (state.search || state.only ? sw(C.dim, 'Filtered out') : '')
-    + `<span class="hint">Tile area = file size · click to zoom · Esc = up</span>`;
+    + `<span class="hint">Tile area = file size · click = select · double-click = zoom · Esc = up</span>`;
   $('only-label').textContent = state.mode === 'dup' ? 'Dim files without a same-drive copy' : 'Dim files that are backed up';
 }
 function copyList(title, nodes) {
   if (!nodes.length) return '';
   return `<div class="copies"><h3>${title} (${nodes.length})</h3><ul class="copies">${nodes.map((o, i) => `<li><button data-copy="${i}" title="Show in map">${esc(o.path)}</button></li>`).join('')}</ul></div>`;
 }
+// ---------- path actions: copy, and "Show in Explorer" when the page is served by serve_map.py
+const HELPER = location.protocol.startsWith('http') && typeof window.REVEAL_TOKEN === 'string';
+const winPath = p => p.length > 3 ? p.replace(/\\$/, '') : p;  // 'D:\Photos\' -> 'D:\Photos', keep 'D:\'
+function flash(btn, text) { if (!btn) return; const t = btn.dataset.label || btn.textContent; btn.dataset.label = t; btn.textContent = text; setTimeout(() => btn.textContent = t, 1400); }
+function copyText(text, btn) {
+  const fallback = () => {  // no clipboard API (e.g. some file:// setups): highlight the path so Ctrl+C works
+    const p = $('details').querySelector('.path'); if (p) getSelection().selectAllChildren(p);
+    flash(btn, 'Press Ctrl+C');
+  };
+  if (!navigator.clipboard) return fallback();
+  navigator.clipboard.writeText(text).then(() => flash(btn, 'Copied ✓'), fallback);
+}
+function reveal(path, btn) {
+  fetch('/reveal', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Reveal-Token': window.REVEAL_TOKEN }, body: JSON.stringify({ path }) })
+    .then(r => r.ok ? flash(btn, 'Opened ✓') : r.text().then(t => flash(btn, t || 'Failed')))
+    .catch(() => flash(btn, 'Helper not running'));
+}
+const IS_MAC = /Mac/.test(navigator.platform);
+function actionsHtml(n) {
+  const file = isFile(n), b = (act, label, title) => `<button class="ghost" data-act="${act}" title="${title}">${label}</button>`;
+  let h = '<div class="actions">' + b('copy', 'Copy path', 'Copy the full path (Ctrl+C)');
+  if (file) h += b('copydir', 'Copy folder path', 'Copy the path of the folder this file is in');
+  if (HELPER) h += b('reveal', IS_MAC ? 'Show in Finder' : 'Show in Explorer', file ? 'Open the folder with this file selected' : 'Open this folder');
+  if (!file && n !== state.view) h += b('zoom', 'Open in map', 'Zoom the map into this folder (Enter)');
+  h += '</div>';
+  if (!HELPER && location.protocol === 'file:') h += `<p class="hint-s">To open folders in ${IS_MAC ? 'Finder' : 'Explorer'} with one click, run <code>py serve_map.py</code> and use the page it opens.</p>`;
+  return h;
+}
+function wireActions(el, n) {
+  el.querySelectorAll('[data-act]').forEach(btn => btn.onclick = () => {
+    const a = btn.dataset.act;
+    if (a === 'copy') copyText(winPath(n.path), btn);
+    else if (a === 'copydir') copyText(winPath(n.parent.path), btn);
+    else if (a === 'reveal') reveal(winPath(n.path), btn);
+    else if (a === 'zoom') zoomTo(n);
+  });
+}
 function renderDetails(n) {
   const el = $('details');
   if (!n) n = state.view;
   const pinned = state.pinned === n;
-  let html = `<h2><span>${isFile(n) ? 'File' : 'Folder'}</span><span class="pin">${pinned ? 'Pinned · Esc to unpin' : 'Hover or click tiles'}</span></h2>
-    <div class="name">${esc(n.name || n.path)}</div><div class="path">${esc(isFile(n) ? n.path : n.path)}</div>`;
+  let html = `<h2><span>${isFile(n) ? 'File' : 'Folder'}</span><span class="pin">${pinned ? '🔒 Selected · click again or Esc to unlock' : 'Click a tile to select it'}</span></h2>
+    <div class="name">${esc(n.name || n.path)}</div><div class="path" title="Click to highlight the whole path">${esc(winPath(n.path))}</div>` + actionsHtml(n);
   if (isFile(n) && n.quar) {
     html += `<div class="status"><span class="sw" style="background:${QUAR_CSS}"></span>${esc(statusLine(n))}</div>
       <dl class="kv"><dt>Size</dt><dd>${fmt(n.size)}</dd>${n.qinfo ? `<dt>Moved</dt><dd>${esc(n.qinfo[2])}</dd>` : ''}</dl>`;
@@ -418,10 +475,8 @@ function renderDetails(n) {
       html += `<div class="copies"><h3>Original location</h3><div class="path">${esc(n.qinfo[0])}</div>
         <h3>Identical copy kept at</h3><ul class="copies"><li>${n.keptNode ? `<button id="kept" title="Show in map">${esc(n.qinfo[1])}</button>` : `<span class="path">${esc(n.qinfo[1])} (not in the current listing)</span>`}</li></ul></div>`;
     } else html += `<p class="empty">Not found in any move log.</p>`;
-    html += `<p><button class="ghost" id="copypath">Copy path</button></p>`;
     el.innerHTML = html;
     const k = $('kept'); if (k) k.onclick = () => goTo(n.keptNode);
-    const cp = $('copypath'); if (cp) cp.onclick = () => navigator.clipboard && navigator.clipboard.writeText(n.path).then(() => cp.textContent = 'Copied');
   } else if (isFile(n)) {
     const col = state.mode === 'dup' ? (n.dup ? C.dup : C.neutral) : (n.backed ? C.backed : C.nobackup);
     html += `<div class="status"><span class="sw" style="background:${col}"></span>${esc(statusLine(n))}</div>
@@ -429,11 +484,9 @@ function renderDetails(n) {
     const list = [...n.twins, ...n.elsewhere];
     html += copyList(`Same drive (${n.drive}:)`, n.twins).replace(/data-copy="(\d+)"/g, (m, i) => `data-copy="${i}"`);
     html += copyList('Other drives', n.elsewhere).replace(/data-copy="(\d+)"/g, (m, i) => `data-copy="${+i + n.twins.length}"`);
-    if (!list.length) html += `<p class="empty">No identical copy found on D:, E:, G: or H:.</p>`;
-    html += `<p><button class="ghost" id="copypath">Copy path</button></p>`;
+    if (!list.length) html += `<p class="empty">No identical copy found on ${DATA.drives.map(d => d.id + ':').join(', ')}.</p>`;
     el.innerHTML = html;
     el.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => goTo(list[+b.dataset.copy]));
-    const cp = $('copypath'); if (cp) cp.onclick = () => navigator.clipboard && navigator.clipboard.writeText(n.path).then(() => cp.textContent = 'Copied');
   } else {
     html += `<dl class="kv">
       <dt>Size (files ≥ ${fmt(Math.max(state.minSize, DATA.minSize))})</dt><dd>${fmt(n.tot)}</dd>
@@ -445,6 +498,7 @@ function renderDetails(n) {
       ${n.qB ? `<dt>In quarantine (not counted above)</dt><dd>${fmt(n.qB)}</dd>` : ''}</dl>`;
     el.innerHTML = html;
   }
+  wireActions(el, n);
 }
 function renderTable() {
   const v = state.view, metric = state.mode === 'dup' ? 'dupB' : 'nbB';
