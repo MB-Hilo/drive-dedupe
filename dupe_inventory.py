@@ -16,6 +16,7 @@ import csv
 import hashlib
 import os
 import queue
+import shutil
 import sqlite3
 import sys
 import threading
@@ -23,16 +24,14 @@ import time
 from collections import defaultdict
 from itertools import combinations
 
+from progress import Counted, Progress, log
+
 OUT = sys.argv[1]
 _arg = sys.argv[2] if len(sys.argv) > 2 else 'DEGH'
 ROOTS = _arg.split(';') if ':' in _arg else [c.upper() + ':\\' for c in _arg]  # ';'-separated paths for testing
 MIN_SIZE = int(float(sys.argv[3]) * 1024 * 1024) if len(sys.argv) > 3 else 1  # optional 3rd arg: minimum size in MB
 SKIP_DIRS = {'$recycle.bin', 'system volume information', '$windows.~bt', '$windows.~ws', '_dupes_quarantine'}
 EDGE = 64 * 1024  # bytes hashed at each end in the quick pass
-
-
-def log(*a):
-    print(time.strftime('%H:%M:%S'), *a, flush=True)
 
 
 def lp(p):  # long-path form so >260-char paths work
@@ -49,7 +48,8 @@ def human(n):
 
 
 # ---------------------------------------------------------------- scan
-def scan(root):
+def scan(root, prog):
+    """prog counts every file seen (any size), so progress can be estimated against the drive's used space."""
     files, errors, stack = [], 0, [root]
     while stack:
         d = stack.pop()
@@ -64,13 +64,23 @@ def scan(root):
                                 stack.append(os.path.join(d, e.name))
                         elif e.is_file(follow_symlinks=False):
                             st = e.stat(follow_symlinks=False)
+                            prog.add(root, files=1, nbytes=st.st_size)
                             if st.st_size >= MIN_SIZE:
                                 files.append((os.path.join(d, e.name), st.st_size, st.st_mtime_ns))
                     except OSError:
                         errors += 1
+                        prog.add(root, errors=1)
         except OSError:
             errors += 1
+            prog.add(root, errors=1)
     return files, errors
+
+
+def used_bytes(root):
+    try:
+        return shutil.disk_usage(root).used
+    except OSError:
+        return None
 
 
 # ---------------------------------------------------------------- hashing
@@ -86,9 +96,10 @@ def partial_hash(path, size):
     return h.hexdigest()
 
 
-def full_hash(path):
-    with open(lp(path), 'rb') as f:
-        return hashlib.file_digest(f, lambda: hashlib.blake2b(digest_size=20)).hexdigest()
+def full_hash(path, tick=None):
+    """tick(n) is called as bytes are read, so progress moves inside huge files too."""
+    with open(lp(path), 'rb', buffering=0) as f:
+        return hashlib.file_digest(Counted(f, tick) if tick else f, lambda: hashlib.blake2b(digest_size=20)).hexdigest()
 
 
 def hash_stage(kind, items, db):
@@ -105,48 +116,49 @@ def hash_stage(kind, items, db):
     del cached
     total = {d: [len(v), sum(x[1] for x in v)] for d, v in todo.items()}
     log(f'{kind} hash: {len(out):,} from cache, {sum(t[0] for t in total.values()):,} files / '
-        f'{human(sum(t[1] for t in total.values()))} to read')
-    prog = {d: [0, 0, 0] for d in todo}  # files, bytes, errors
+        f'{human(sum(t[1] for t in total.values()))} to ' + ('read' if kind == 'full' else 'sample (first + last 64 KB)'))
     q = queue.Queue(maxsize=10000)
+    # quick pass: seeks are the work, so measure files; full pass: reading is the work, so measure bytes
+    totals = {d: (t[0], t[1] if kind == 'full' else None) for d, t in total.items()}
+    prog = Progress(f'{kind} hash', totals, unit='bytes' if kind == 'full' else 'files')
 
     def worker(d, lst):
-        fn = (lambda p, s: partial_hash(p, s)) if kind == 'partial' else (lambda p, s: full_hash(p))
+        tick = lambda n: prog.add(d, nbytes=n)
         for path, size, mtime in sorted(lst):
             try:
-                q.put((path, size, mtime, fn(path, size)))
+                if kind == 'full':
+                    h = full_hash(path, tick)
+                else:
+                    h = partial_hash(path, size)
+                    prog.add(d, nbytes=min(size, 2 * EDGE))
+                q.put((path, size, mtime, h))
+                prog.add(d, files=1)
             except OSError:
-                prog[d][2] += 1
-            prog[d][0] += 1
-            prog[d][1] += size
+                prog.add(d, files=1, errors=1)
+        prog.drive_done(d)
         q.put(None)
 
-    for d, lst in todo.items():
-        threading.Thread(target=worker, args=(d, lst), daemon=True).start()
-    live, buf, last_log = len(todo), [], time.time()
-    while live:
-        try:
-            item = q.get(timeout=5)
-        except queue.Empty:
-            item = ...
-        if item is None:
-            live -= 1
-        elif item is not ...:
-            out[item[0]] = item[3]
-            buf.append((item[0], kind, item[1], item[2], item[3]))
-        if len(buf) >= 2000 or (buf and not live):
+    with prog:
+        for d, lst in todo.items():
+            threading.Thread(target=worker, args=(d, lst), daemon=True).start()
+        live, buf = len(todo), []
+        while live:
+            try:
+                item = q.get(timeout=5)
+            except queue.Empty:
+                item = ...
+            if item is None:
+                live -= 1
+            elif item is not ...:
+                out[item[0]] = item[3]
+                buf.append((item[0], kind, item[1], item[2], item[3]))
+            if len(buf) >= 2000 or (buf and not live):
+                db.executemany('INSERT OR REPLACE INTO h VALUES (?,?,?,?,?)', buf)
+                db.commit()
+                buf.clear()
+        if buf:
             db.executemany('INSERT OR REPLACE INTO h VALUES (?,?,?,?,?)', buf)
             db.commit()
-            buf.clear()
-        if time.time() - last_log > 60:
-            last_log = time.time()
-            log(f'  {kind}: ' + ' | '.join(
-                f'{d}: {p[0]:,}/{total[d][0]:,} files, {human(p[1])}/{human(total[d][1])}'
-                + (f', {p[2]} unreadable' if p[2] else '') for d, p in prog.items()))
-    if buf:
-        db.executemany('INSERT OR REPLACE INTO h VALUES (?,?,?,?,?)', buf)
-        db.commit()
-    errs = sum(p[2] for p in prog.values())
-    log(f'{kind} hash done' + (f' ({errs} files unreadable, skipped)' if errs else ''))
     return out
 
 
@@ -265,16 +277,19 @@ def main():
     db.execute('CREATE TABLE IF NOT EXISTS h(path TEXT, kind TEXT, size INT, mtime INT, hash TEXT, '
                'PRIMARY KEY(path, kind))')
 
-    log('Scanning', ', '.join(ROOTS))
+    log('Step 1/4: listing files on', ', '.join(ROOTS))
     res, errs = {}, {}
+    # the % is an estimate: bytes seen so far against each drive's used space
+    prog = Progress('listing', {r: (None, used_bytes(r)) for r in ROOTS}, unit='bytes', estimated=True)
 
     def do_scan(r):
-        res[r], errs[r] = scan(r)
-        log(f'  {r} {len(res[r]):,} files, {human(sum(f[1] for f in res[r]))}, {errs[r]} unreadable')
+        res[r], errs[r] = scan(r, prog)
+        prog.drive_done(r, f'({len(res[r]):,} files of {human(MIN_SIZE)} or more, {human(sum(f[1] for f in res[r]))})')
 
-    ths = [threading.Thread(target=do_scan, args=(r,)) for r in ROOTS]
-    for t in ths: t.start()
-    for t in ths: t.join()
+    with prog:
+        ths = [threading.Thread(target=do_scan, args=(r,)) for r in ROOTS]
+        for t in ths: t.start()
+        for t in ths: t.join()
 
     by_size = defaultdict(list)
     for r in ROOTS:
@@ -284,6 +299,7 @@ def main():
     del by_size
     log(f'{len(cands):,} files share a size with another file')
 
+    log('Step 2/4: quick hash (first + last 64 KB) of files that share a size')
     ph = hash_stage('partial', cands, db)
     groups = defaultdict(list)
     for f in cands:
@@ -293,6 +309,7 @@ def main():
     del ph, cands
 
     need_full = [f for (size, _), fs in groups.items() if size > 2 * EDGE for f in fs]
+    log('Step 3/4: full BLAKE2b hash of files whose quick hash still matches')
     fh = hash_stage('full', need_full, db)
     final = defaultdict(list)
     for (size, h), fs in groups.items():
@@ -302,7 +319,7 @@ def main():
             elif f[0] in fh:
                 final[(size, 'f' + fh[f[0]])].append(f[0])
 
-    log('Checking for hard links among duplicates')
+    log('Step 4/4: checking for hard links and writing the report')
     dup = []
     for (size, h), paths in final.items():
         if len(paths) < 2:

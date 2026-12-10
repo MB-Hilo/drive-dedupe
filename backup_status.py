@@ -10,6 +10,7 @@ Writes backup_status_<label>_folders.csv (per folder) and backup_status_<label>_
 """
 import csv, ctypes, hashlib, os, sqlite3, sys, threading, time
 from collections import defaultdict
+from progress import Progress
 
 S = os.path.dirname(os.path.abspath(__file__))
 LABEL, SOURCES = sys.argv[1], [a.rstrip('\\') for a in sys.argv[2:] if not a.startswith('--')]
@@ -75,25 +76,26 @@ for p, (s, m) in need.items():
         H[p] = cache[(p, s, m)]
     else:
         per_drive[p[0].upper()].append((p, s, m))
-todo = sum(len(v) for v in per_drive.values()); done = [0]; t0 = time.time()
+print(f'{len(H):,} quick hashes from cache', flush=True)
 
 
-def work(lst):
+def work(d, lst, prog):
     for p, s, m in lst:
         try:
             h = quick(p, s)
         except OSError:
             h = None
+        prog.add(d, files=1, nbytes=min(s, 2 * EDGE), errors=int(h is None))
         with lock:
-            done[0] += 1
             if h:
                 H[p] = h; new.append((p, 'p', s, m, h))
-            if done[0] % 5000 == 0:
-                print(f'  hashed {done[0]:,}/{todo:,} ({time.time()-t0:.0f}s)', flush=True)
+    prog.drive_done(d)
 
 
-ts = [threading.Thread(target=work, args=(v,)) for v in per_drive.values()]
-[t.start() for t in ts]; [t.join() for t in ts]
+# seeks are the work here (two small reads per file), so progress and ETA count files
+with Progress('quick hash', {d: (len(v), None) for d, v in per_drive.items()}, unit='files') as prog:
+    ts = [threading.Thread(target=work, args=(d, v, prog)) for d, v in per_drive.items()]
+    [t.start() for t in ts]; [t.join() for t in ts]
 db.executemany('INSERT OR REPLACE INTO h VALUES (?,?,?,?,?)', new); db.commit()
 
 out_files = os.path.join(S, f'backup_status_{LABEL}_files.csv')

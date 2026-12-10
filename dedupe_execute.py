@@ -10,14 +10,11 @@
       Moves everything in that log back to its original path (skips any original path that is occupied).
 """
 import csv, ctypes, hashlib, os, sys, time
+from progress import Counted, Progress, log
 
 S = os.path.dirname(os.path.abspath(__file__))
 DRIVE, MODE = sys.argv[1].upper()[0], sys.argv[2]
 LP = lambda p: '\\\\?\\' + p
-
-
-def log(*a):
-    print(time.strftime('%H:%M:%S'), *a, flush=True)
 
 
 def fmt(n):
@@ -29,9 +26,9 @@ def fmt(n):
     return f'{n:.2f} TB'
 
 
-def blake(p):  # identical to dupe_inventory.py's full hash
-    with open(LP(p), 'rb') as f:
-        return hashlib.file_digest(f, lambda: hashlib.blake2b(digest_size=20)).hexdigest()
+def blake(p, tick=None):  # identical to dupe_inventory.py's full hash; tick(n) reports bytes as they are read
+    with open(LP(p), 'rb', buffering=0) as f:
+        return hashlib.file_digest(Counted(f, tick) if tick else f, lambda: hashlib.blake2b(digest_size=20)).hexdigest()
 
 
 def stat(p):
@@ -54,7 +51,10 @@ if MODE == 'verify':
             if r['confidence'] in inc]
     total = sum(int(r['size_bytes']) for r in rows)
     log(f'Verifying {len(rows):,} planned moves ({fmt(total)}), confidence in {sorted(inc)}. Nothing will be moved.')
-    hcache, ok, problems, done, last = {}, [], [], 0, time.time()
+    work = total + sum({r['keep']: int(r['size_bytes']) for r in rows}.values())  # each file + each kept copy once
+    hcache, ok, problems = {}, [], []
+    prog = Progress(f'verify {DRIVE} (re-hash file + kept copy)', {DRIVE: (len(rows), work)}, unit='bytes').__enter__()
+    tick = lambda n: prog.add(DRIVE, nbytes=n)
     for r in rows:
         src, keep, dst, h = r['file'], r['keep'], r['quarantine_to'], r['hash']
         why = None
@@ -66,7 +66,7 @@ if MODE == 'verify':
             else:
                 for p in (keep, src):
                     if p not in hcache:
-                        hcache[p] = blake(p)
+                        hcache[p] = blake(p, tick)
                 if hcache[keep] != hcache[src]:
                     why = 'kept copy and this file are no longer identical'
                 elif len(h) == 40 and hcache[src] != h:  # plan hash from dupe_inventory (BLAKE2b-160); other
@@ -80,10 +80,8 @@ if MODE == 'verify':
             ks, km = stat(keep)
             ok.append({'file': src, 'size': ss, 'mtime_ns': sm, 'keep': keep, 'keep_size': ks, 'keep_mtime_ns': km,
                        'hash': hcache[src], 'quarantine_to': dst})
-        done += int(r['size_bytes'])
-        if time.time() - last > 60:
-            last = time.time()
-            log(f'  {len(ok) + len(problems):,}/{len(rows):,} files, {fmt(done)}/{fmt(total)}, {len(problems)} problems')
+        prog.add(DRIVE, files=1, errors=int(bool(why) and why.startswith('unreadable')))
+    prog.__exit__(None, None, None)
     with open(VERIFIED, 'w', newline='', encoding='utf-8-sig') as fh:
         w = csv.DictWriter(fh, fieldnames=['file', 'size', 'mtime_ns', 'keep', 'keep_size', 'keep_mtime_ns', 'hash', 'quarantine_to'])
         w.writeheader(); w.writerows(ok)
@@ -100,10 +98,12 @@ elif MODE == 'execute':
     logpath = os.path.join(S, f'dedupe_moves_{DRIVE}_{stamp}.csv')
     log(f'Moving {len(rows):,} verified files into {DRIVE}:\\_dupes_quarantine. Log: {logpath}')
     moved = skipped = 0
-    with open(logpath, 'w', newline='', encoding='utf-8-sig') as fh:
+    with open(logpath, 'w', newline='', encoding='utf-8-sig') as fh, \
+            Progress(f'move {DRIVE} to quarantine', {DRIVE: (len(rows), None)}, unit='files') as prog:
         w = csv.writer(fh)
         w.writerow(['moved_at', 'original', 'quarantine', 'size', 'hash', 'kept_copy'])
         for r in rows:
+            prog.add(DRIVE, files=1, nbytes=int(r['size']))
             src, dst, keep = r['file'], r['quarantine_to'], r['keep']
             try:
                 if not same_drive(src, dst, keep):

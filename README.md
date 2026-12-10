@@ -68,6 +68,16 @@ You can also run the scripts by hand, from this folder:
 
 Each script's docstring has the full options.
 
+**Progress.** Long steps show the percentage, speed and ETA per drive and overall. Drives are read in parallel, so the overall
+ETA is the slowest drive's. Speed is measured over the last few minutes, so the ETA adapts when a drive slows down.
+The full hash reports progress inside large files too. Listing has no file count to compare against, so it estimates its
+percentage from bytes seen against the drive's used space (shown with `~`). In a terminal, one line updates in place. In a
+log, or when an agent runs the script, a timestamped line is printed every 30 s. Set `PROGRESS_EVERY=<seconds>` to change that interval.
+
+```text
+19:05:00 full hash: 25% | 900/10,100 files | 2.09 TB/8.30 TB | 486.4 MB/s | ETA 6h12m (about 01:17) | 1h15m elapsed  [D 98% 133.5 MB/s 1m41s | E 17% 114.4 MB/s 6h12m | G 19% 152.6 MB/s 5h27m | H 29% 85.8 MB/s 3h03m]
+```
+
 ## Requirements
 
 - Windows (volume labels, `\\?\` long paths and `SetThreadExecutionState` use Win32 calls)

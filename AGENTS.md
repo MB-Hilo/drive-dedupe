@@ -13,5 +13,9 @@ This repo cleans up duplicated backups on someone's drives, which may hold their
 5. **Ask, don't guess.** For any judgment call (which copy or folder tree to keep, review-labelled groups), ask the user a
    multiple-choice question.
 
+Scans and hashing can take hours. Run them in the background. When output isn't a terminal, they print a timestamped line
+every 30 s with the percentage, speed and ETA (`PROGRESS_EVERY=<seconds>` changes the interval). Read the latest line to report
+progress, and don't poll more often than that.
+
 The full step-by-step workflow is in [`PROMPT.md`](PROMPT.md). To show the user the map with working "Show in Explorer"
 buttons, run `py serve_map.py`.
